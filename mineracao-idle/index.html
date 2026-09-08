@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Império da Mineração — Idle Game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">⛏️ <span>Império da Mineração</span></div>
+  <div class="stats">
+    <div class="stat">
+      <span class="stat-label">Dinheiro</span>
+      <span class="stat-value" id="money">R$ 0</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">Produção</span>
+      <span class="stat-value" id="income">R$ 0/s</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">Mercado</span>
+      <span class="stat-value" id="marketShareText">0%</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">Prestígio</span>
+      <span class="stat-value" id="prestigePoints">0 pts</span>
+    </div>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab-btn active" data-tab="mines">Minas</button>
+  <button class="tab-btn" data-tab="market">Mercado &amp; Monopólio</button>
+  <button class="tab-btn" data-tab="prestige">Prestígio</button>
+</nav>
+
+<main>
+  <section id="tab-mines" class="tab-panel active">
+    <div class="mine-select-bar">
+      <span>Minerando em:</span>
+      <div id="mineSelector" class="mine-selector"></div>
+    </div>
+
+    <div class="click-area">
+      <button id="digBtn" class="dig-btn">
+        <span class="dig-icon">⛏️</span>
+        <span>Minerar!</span>
+      </button>
+      <div class="click-info" id="clickInfo">+R$ 0 por clique</div>
+      <button id="buyClickUpgrade" class="upgrade-btn">Melhorar picareta (<span id="clickUpgradeCost">-</span>)</button>
+    </div>
+
+    <div id="minesGrid" class="mines-grid"></div>
+  </section>
+
+  <section id="tab-market" class="tab-panel">
+    <div class="market-header">
+      <h2>Fatia de Mercado: <span id="marketShareBig">0%</span></h2>
+      <div class="progress-bar big">
+        <div id="marketProgress" class="progress-fill"></div>
+      </div>
+      <p class="hint">Compre todas as empresas rivais para atingir o <strong>Monopólio Total</strong> e desbloquear um Prestígio.</p>
+    </div>
+    <div id="rivalsGrid" class="rivals-grid"></div>
+  </section>
+
+  <section id="tab-prestige" class="tab-panel">
+    <div class="prestige-box">
+      <h2>Fundir Império (Prestígio)</h2>
+      <p>Ao alcançar 100% do mercado, você pode fundir seu império em troca de <strong>Pontos de Prestígio</strong>, que dão um bônus permanente de produção para a próxima rodada.</p>
+      <ul class="prestige-facts">
+        <li>Pontos de Prestígio atuais: <strong id="ppNow">0</strong></li>
+        <li>Bônus de produção atual: <strong id="ppBonus">+0%</strong></li>
+        <li>Pontos que você ganharia agora: <strong id="ppGain">0</strong></li>
+      </ul>
+      <button id="prestigeBtn" class="prestige-btn" disabled>Alcance 100% do mercado para fundir</button>
+    </div>
+  </section>
+</main>
+
+<div id="offlineModal" class="modal hidden">
+  <div class="modal-box">
+    <h2>Bem-vindo de volta!</h2>
+    <p id="offlineText"></p>
+    <button id="offlineClose">Continuar minerando</button>
+  </div>
+</div>
+
+<div id="monopolyModal" class="modal hidden">
+  <div class="modal-box">
+    <h2>🏆 Monopólio Alcançado!</h2>
+    <p>Você comprou todas as empresas rivais e dominou 100% do mercado de mineração.</p>
+    <p>Vá até a aba <strong>Prestígio</strong> para fundir seu império e começar uma nova rodada mais forte.</p>
+    <button id="monopolyClose">Entendi</button>
+  </div>
+</div>
+
+<footer>
+  <button id="resetBtn" class="reset-btn">Apagar progresso</button>
+  <span class="save-note">Progresso salvo automaticamente no navegador.</span>
+</footer>
+
+<script src="game.js"></script>
+</body>
+</html>
