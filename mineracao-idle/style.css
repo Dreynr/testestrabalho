@@ -70,6 +70,19 @@ header.topbar {
   color: var(--gold-bright);
 }
 
+.sound-btn {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 1.1rem;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  align-self: center;
+}
+.sound-btn:hover { border-color: var(--gold); }
+.sound-btn.muted { opacity: 0.5; }
+
 nav.tabs {
   display: flex;
   gap: 4px;

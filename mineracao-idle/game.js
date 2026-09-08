@@ -54,6 +54,55 @@ const MINE_THEME = {
   diamond:  { top: '#1a1a3a', bottom: '#08081a', rock: '#4a6ee0', rockDark: '#2a3f8a', sparkle: true },
 };
 
+/* ---------- Áudio (sintetizado, sem arquivos externos) ---------- */
+
+let audioCtx = null;
+
+function getAudioCtx() {
+  if (!state.soundEnabled) return null;
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audioCtx = new AC();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function playTone(freq, duration, type, startOffset, peakGain) {
+  const ac = getAudioCtx();
+  if (!ac) return;
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.value = freq;
+  const t0 = ac.currentTime + (startOffset || 0);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(peakGain != null ? peakGain : 0.12, t0 + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+  osc.connect(gain);
+  gain.connect(ac.destination);
+  osc.start(t0);
+  osc.stop(t0 + duration + 0.02);
+}
+
+function playHitSound() { playTone(180 + Math.random() * 40, 0.08, 'square', 0, 0.07); }
+function playBreakSound() {
+  playTone(420, 0.05, 'square', 0, 0.1);
+  playTone(160, 0.2, 'sawtooth', 0.03, 0.09);
+}
+function playCoinSound() {
+  playTone(880, 0.08, 'sine', 0, 0.07);
+  playTone(1320, 0.12, 'sine', 0.06, 0.07);
+}
+function playBuySound() {
+  playTone(520, 0.09, 'triangle', 0, 0.08);
+  playTone(700, 0.09, 'triangle', 0.05, 0.08);
+}
+function playFanfareSound() {
+  [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => playTone(f, 0.35, 'triangle', i * 0.11, 0.1));
+}
+
 /* ---------- Estado ---------- */
 
 function freshState() {
@@ -70,6 +119,7 @@ function freshState() {
     prestigePoints: 0,
     clickLevel: 0,
     hasHelmet: false,
+    soundEnabled: true,
     selectedMine: MINE_DEFS[0].id,
     mines,
     rivals,
@@ -199,6 +249,7 @@ function buyWorker(mineId) {
   const cost = workerCost(def, m.workers);
   if (trySpend(cost)) {
     m.workers += 1;
+    playBuySound();
     render();
   }
 }
@@ -215,6 +266,7 @@ function buyMaxWorkers(mineId) {
     bought += 1;
     if (bought > 100000) break; // segurança
   }
+  if (bought > 0) playBuySound();
   render();
 }
 
@@ -225,6 +277,7 @@ function buyLevel(mineId) {
   const cost = levelUpCost(def, m.level);
   if (trySpend(cost)) {
     m.level += 1;
+    playBuySound();
     render();
   }
 }
@@ -235,13 +288,16 @@ function unlockMine(mineId) {
   if (m.unlocked) return;
   if (trySpend(def.unlockCost)) {
     m.unlocked = true;
+    playBuySound();
+    startMineTransition();
     state.selectedMine = mineId;
     render();
   }
 }
 
 function selectMine(mineId) {
-  if (!state.mines[mineId].unlocked) return;
+  if (!state.mines[mineId].unlocked || mineId === state.selectedMine) return;
+  startMineTransition();
   state.selectedMine = mineId;
   render();
 }
@@ -250,6 +306,7 @@ function buyClickUpgrade() {
   const cost = clickUpgradeCost();
   if (trySpend(cost)) {
     state.clickLevel += 1;
+    playBuySound();
     render();
   }
 }
@@ -258,6 +315,7 @@ function buyHelmet() {
   if (state.hasHelmet) return;
   if (trySpend(HELMET_COST)) {
     state.hasHelmet = true;
+    playBuySound();
     render();
   }
 }
@@ -267,13 +325,22 @@ function buyRival(id) {
   if (state.rivals[id]) return;
   if (trySpend(def.cost)) {
     state.rivals[id] = true;
+    playBuySound();
     recomputeMarketShare();
     if (state.marketShare >= 100 && !state.monopolyNotified) {
       state.monopolyNotified = true;
+      playFanfareSound();
       showMonopolyModal();
     }
     render();
   }
+}
+
+function toggleSound() {
+  state.soundEnabled = !state.soundEnabled;
+  if (state.soundEnabled) getAudioCtx();
+  renderSoundToggle();
+  saveState();
 }
 
 function prestigeGainPreview() {
@@ -284,9 +351,12 @@ function prestigeGainPreview() {
 function doPrestige() {
   if (state.marketShare < 100) return;
   const gain = prestigeGainPreview();
+  const soundWasOn = state.soundEnabled;
   const newState = freshState();
   newState.prestigePoints = state.prestigePoints + gain;
+  newState.soundEnabled = soundWasOn;
   state = newState;
+  playFanfareSound();
   saveState();
   render();
 }
@@ -428,6 +498,12 @@ function renderPrestige() {
   }
 }
 
+function renderSoundToggle() {
+  const btn = el('#soundToggle');
+  btn.textContent = state.soundEnabled ? '🔊' : '🔇';
+  btn.classList.toggle('muted', !state.soundEnabled);
+}
+
 function render() {
   renderHeader();
   renderMineSelector();
@@ -435,6 +511,7 @@ function render() {
   renderMinesGrid();
   renderMarket();
   renderPrestige();
+  renderSoundToggle();
   rebuildHelpers();
 }
 
@@ -444,6 +521,8 @@ const SWING_DURATION = 260; // ms, duração da animação de marretada
 const PLAYER_X = 560, PLAYER_Y = 244;
 const PLAYER_ROCK_X = 628, PLAYER_ROCK_Y = 234;
 const HELPER_Y = 270, HELPER_START_X = 60, HELPER_SPACING = 72, HELPER_ROCK_OFFSET = 34;
+const MINE_WALK_DISTANCE = 160;
+const MINE_TRANSITION_DURATION = 900; // ms
 
 let canvas = null;
 let ctx = null;
@@ -452,6 +531,7 @@ let particles = [];
 let floatingTexts = [];
 let helpers = [];
 let helpersOverflow = 0;
+let mineTransition = null; // { startTime, duration, fromTheme }
 
 const player = {
   x: PLAYER_X, y: PLAYER_Y, phase: 0, swinging: false,
@@ -530,9 +610,11 @@ function updateFloatingTexts(dt) {
 function onPlayerImpact(ch) {
   const theme = currentTheme();
   ch.rockHits++;
+  playHitSound();
   spawnBreakParticles(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme.rock, 5);
   if (ch.rockHits >= ch.rockMaxHits) {
     ch.rockHits = 0;
+    playBreakSound();
     spawnBreakParticles(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme.rock, 16);
     const periodSeconds = Math.max(ch.period / 1000, 0.3);
     const est = totalIncomePerSecond() * rivalProductionBonus() * periodSeconds;
@@ -547,6 +629,32 @@ function onHelperImpact(ch) {
   ch.rockHits++;
   spawnBreakParticles(ch.x + HELPER_ROCK_OFFSET, HELPER_Y, theme.rock, 3);
   if (ch.rockHits >= ch.rockMaxHits) ch.rockHits = 0;
+}
+
+/* clique/impacto do jogador tocam som; ajudantes ficam silenciosos para não poluir o áudio */
+
+function startMineTransition() {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  mineTransition = { startTime: now, duration: MINE_TRANSITION_DURATION, fromTheme: currentTheme() };
+  player.swinging = false;
+  player.nextSwingAt = now + mineTransition.duration + 200;
+}
+
+function updateMineTransition(ts) {
+  if (!mineTransition) return;
+  const t = (ts - mineTransition.startTime) / mineTransition.duration;
+  if (t >= 1) {
+    mineTransition = null;
+    player.x = PLAYER_X;
+    return;
+  }
+  if (t < 0.45) {
+    player.x = PLAYER_X + (t / 0.45) * MINE_WALK_DISTANCE;
+  } else if (t < 0.55) {
+    player.x = PLAYER_X + MINE_WALK_DISTANCE;
+  } else {
+    player.x = (PLAYER_X - MINE_WALK_DISTANCE) + ((t - 0.55) / 0.45) * MINE_WALK_DISTANCE;
+  }
 }
 
 function updateCharacter(ch, now, onImpact) {
@@ -565,6 +673,7 @@ function updateCharacter(ch, now, onImpact) {
 }
 
 function handleCanvasClick() {
+  if (mineTransition) return; // não interrompe a caminhada entre minas
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   player.swinging = true;
   player.swingStart = now;
@@ -572,6 +681,7 @@ function handleCanvasClick() {
   player.phase = 0;
   const gain = simpleClickValue();
   addMoney(gain);
+  playCoinSound();
   spawnFloatingText(PLAYER_ROCK_X, PLAYER_ROCK_Y - 26, formatMoney(gain), '#ffe27a', true);
   render();
 }
@@ -623,6 +733,18 @@ function drawRock(x, y, theme, hits, maxHits, shakeAmt) {
   ctx.restore();
 }
 
+function drawHealthBar(x, y, w, ratio, small) {
+  const h = small ? 4 : 7;
+  const r = Math.max(0, Math.min(1, ratio));
+  ctx.save();
+  ctx.translate(x - w / 2, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  rr(ctx, 0, 0, w, h, h / 2); ctx.fill();
+  ctx.fillStyle = r > 0.6 ? '#6fbf73' : r > 0.3 ? '#e0a94c' : '#d9645f';
+  rr(ctx, 0, 0, Math.max(2, w * r), h, h / 2); ctx.fill();
+  ctx.restore();
+}
+
 function drawCharacter(ch, opts) {
   ctx.save();
   ctx.translate(ch.x, ch.y);
@@ -638,9 +760,12 @@ function drawCharacter(ch, opts) {
     ctx.restore();
   }
 
+  const walkPhase = opts.walking ? performance.now() / 110 : 0;
+  const legLiftA = opts.walking ? Math.sin(walkPhase) * 5 : 0;
+  const legLiftB = opts.walking ? Math.sin(walkPhase + Math.PI) * 5 : 0;
   ctx.fillStyle = '#33404a';
-  rr(ctx, -14, -6, 10, 20, 3); ctx.fill();
-  rr(ctx, 4, -6, 10, 20, 3); ctx.fill();
+  rr(ctx, -14, -6 + legLiftA, 10, 20, 3); ctx.fill();
+  rr(ctx, 4, -6 + legLiftB, 10, 20, 3); ctx.fill();
 
   ctx.fillStyle = opts.outfitColor;
   rr(ctx, -16, -46, 32, 42, 6); ctx.fill();
@@ -712,29 +837,34 @@ function drawCharacter(ch, opts) {
   ctx.restore();
 }
 
-function drawScene() {
+function drawScene(ts) {
   const w = canvas.width, h = canvas.height;
-  const theme = currentTheme();
+  const transitionT = mineTransition ? (ts - mineTransition.startTime) / mineTransition.duration : 1;
+  const theme = (mineTransition && transitionT < 0.5) ? mineTransition.fromTheme : currentTheme();
   drawBackground(w, h, theme);
 
-  const helperPickaxe = pickaxeTierFor(Math.max(0, state.clickLevel - 6));
-  helpers.forEach(hch => {
-    const shake = hch.swinging && hch.phase > 0.4 && hch.phase < 0.6 ? 3 : 0;
-    drawRock(hch.x + HELPER_ROCK_OFFSET, HELPER_Y, theme, hch.rockHits, hch.rockMaxHits, shake);
-    drawCharacter(hch, {
-      scale: 0.6, facing: 1, outfitColor: '#455057',
-      hasHelmet: false, prestigeGlow: false, prestigeTrim: false,
-      pickaxe: helperPickaxe,
+  if (!mineTransition) {
+    const helperPickaxe = pickaxeTierFor(Math.max(0, state.clickLevel - 6));
+    helpers.forEach(hch => {
+      const shake = hch.swinging && hch.phase > 0.4 && hch.phase < 0.6 ? 3 : 0;
+      drawRock(hch.x + HELPER_ROCK_OFFSET, HELPER_Y, theme, hch.rockHits, hch.rockMaxHits, shake);
+      drawHealthBar(hch.x + HELPER_ROCK_OFFSET, HELPER_Y - 30, 30, 1 - hch.rockHits / hch.rockMaxHits, true);
+      drawCharacter(hch, {
+        scale: 0.6, facing: 1, outfitColor: '#455057',
+        hasHelmet: false, prestigeGlow: false, prestigeTrim: false,
+        pickaxe: helperPickaxe, walking: false,
+      });
     });
-  });
-  if (helpersOverflow > 0) {
-    ctx.fillStyle = 'rgba(255,255,255,0.65)';
-    ctx.font = '12px sans-serif';
-    ctx.fillText(`+${helpersOverflow} mais`, 20, 24);
-  }
+    if (helpersOverflow > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(`+${helpersOverflow} mais`, 20, 24);
+    }
 
-  const shake = player.swinging && player.phase > 0.4 && player.phase < 0.6 ? 5 : 0;
-  drawRock(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme, player.rockHits, player.rockMaxHits, shake);
+    const shake = player.swinging && player.phase > 0.4 && player.phase < 0.6 ? 5 : 0;
+    drawRock(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme, player.rockHits, player.rockMaxHits, shake);
+    drawHealthBar(PLAYER_ROCK_X, PLAYER_ROCK_Y - 42, 50, 1 - player.rockHits / player.rockMaxHits);
+  }
 
   const prestigeOn = state.prestigePoints > 0;
   drawCharacter(player, {
@@ -744,6 +874,7 @@ function drawScene() {
     prestigeGlow: state.prestigePoints >= 10,
     prestigeTrim: prestigeOn,
     pickaxe: pickaxeTierFor(state.clickLevel),
+    walking: !!mineTransition,
   });
 
   particles.forEach(p => {
@@ -769,11 +900,12 @@ function animate(ts) {
   const dt = Math.min((ts - lastFrameTime) / 1000, 0.05);
   lastFrameTime = ts;
 
-  updateCharacter(player, ts, onPlayerImpact);
+  updateMineTransition(ts);
+  if (!mineTransition) updateCharacter(player, ts, onPlayerImpact);
   helpers.forEach(h => updateCharacter(h, ts, onHelperImpact));
   updateParticles(dt);
   updateFloatingTexts(dt);
-  drawScene();
+  drawScene(ts);
 
   requestAnimationFrame(animate);
 }
@@ -838,6 +970,7 @@ function bindStaticEvents() {
   el('#mineCanvas').addEventListener('click', handleCanvasClick);
   el('#buyClickUpgrade').addEventListener('click', buyClickUpgrade);
   el('#buyHelmet').addEventListener('click', buyHelmet);
+  el('#soundToggle').addEventListener('click', toggleSound);
   el('#prestigeBtn').addEventListener('click', doPrestige);
   el('#resetBtn').addEventListener('click', hardReset);
   el('#offlineClose').addEventListener('click', () => el('#offlineModal').classList.add('hidden'));
