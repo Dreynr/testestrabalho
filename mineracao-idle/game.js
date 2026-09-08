@@ -27,6 +27,33 @@ const CLICK_UPGRADE_BASE_COST = 40;
 const SAVE_KEY = 'mineracaoIdleSave_v1';
 const OFFLINE_CAP_SECONDS = 8 * 3600;
 
+const HELMET_COST = 5000;
+const HELMET_CLICK_BONUS = 0.10;
+
+const PICKAXE_TIERS = [
+  { min: 0,  name: 'Madeira',   handle: '#8a5a2b', head: '#6b4423' },
+  { min: 3,  name: 'Bronze',    handle: '#8a5a2b', head: '#cd7f32' },
+  { min: 7,  name: 'Ferro',     handle: '#5a5a5a', head: '#9fa3a8' },
+  { min: 13, name: 'Ouro',      handle: '#6b4c14', head: '#e6c34a' },
+  { min: 21, name: 'Diamante',  handle: '#2b6a6e', head: '#7fe3e8' },
+  { min: 36, name: 'Lendária',  handle: '#5a2b8a', head: 'rainbow' },
+];
+
+function pickaxeTierFor(level) {
+  let t = PICKAXE_TIERS[0];
+  for (const p of PICKAXE_TIERS) if (level >= p.min) t = p;
+  return t;
+}
+
+const MINE_THEME = {
+  copper:   { top: '#4a2f1c', bottom: '#241408', rock: '#8a5a35', rockDark: '#5c3a20', sparkle: false },
+  iron:     { top: '#3a3f45', bottom: '#181b1f', rock: '#7d858c', rockDark: '#4d5459', sparkle: false },
+  silver:   { top: '#454045', bottom: '#201d22', rock: '#b9b9c2', rockDark: '#7d7d86', sparkle: false },
+  gold:     { top: '#4a3a10', bottom: '#221a06', rock: '#c9a227', rockDark: '#8a6e18', sparkle: false },
+  platinum: { top: '#2a3a45', bottom: '#0f161c', rock: '#a8c4d0', rockDark: '#6f8a94', sparkle: true },
+  diamond:  { top: '#1a1a3a', bottom: '#08081a', rock: '#4a6ee0', rockDark: '#2a3f8a', sparkle: true },
+};
+
 /* ---------- Estado ---------- */
 
 function freshState() {
@@ -42,6 +69,7 @@ function freshState() {
     totalEarned: 0,
     prestigePoints: 0,
     clickLevel: 0,
+    hasHelmet: false,
     selectedMine: MINE_DEFS[0].id,
     mines,
     rivals,
@@ -115,7 +143,8 @@ function totalIncomePerSecond() {
 /* valor do clique manual: escala com o tier da mina selecionada e o nível da picareta */
 function simpleClickValue() {
   const def = mineDef(state.selectedMine);
-  return def.basePrice * (2 + state.clickLevel * 1.5) * prestigeMultiplier();
+  const helmetMult = state.hasHelmet ? 1 + HELMET_CLICK_BONUS : 1;
+  return def.basePrice * (2 + state.clickLevel * 1.5) * prestigeMultiplier() * helmetMult;
 }
 
 function recomputeMarketShare() {
@@ -225,6 +254,14 @@ function buyClickUpgrade() {
   }
 }
 
+function buyHelmet() {
+  if (state.hasHelmet) return;
+  if (trySpend(HELMET_COST)) {
+    state.hasHelmet = true;
+    render();
+  }
+}
+
 function buyRival(id) {
   const def = RIVAL_DEFS.find(r => r.id === id);
   if (state.rivals[id]) return;
@@ -287,13 +324,27 @@ function renderMineSelector() {
   });
 }
 
-function renderClickArea() {
-  const def = mineDef(state.selectedMine);
-  el('#digBtn').querySelector('span:last-child').textContent = `Minerar ${def.name}!`;
-  el('#clickInfo').textContent = `+${formatMoney(simpleClickValue())} por clique`;
+function renderGearPanel() {
+  const tier = pickaxeTierFor(state.clickLevel);
+  el('#pickaxeLevelText').textContent = `Nível ${state.clickLevel} · ${tier.name}`;
   const cost = clickUpgradeCost();
   el('#clickUpgradeCost').textContent = formatMoney(cost);
   el('#buyClickUpgrade').disabled = state.money < cost;
+
+  el('#helmetStatusText').textContent = state.hasHelmet
+    ? `Equipado (+${Math.round(HELMET_CLICK_BONUS * 100)}% por clique)`
+    : 'Não equipado';
+  const helmetBtn = el('#buyHelmet');
+  if (state.hasHelmet) {
+    helmetBtn.disabled = true;
+    helmetBtn.innerHTML = 'Equipado';
+  } else {
+    helmetBtn.innerHTML = `Comprar (<span>${formatMoney(HELMET_COST)}</span>)`;
+    helmetBtn.disabled = state.money < HELMET_COST;
+  }
+
+  const def = mineDef(state.selectedMine);
+  el('#sceneHint').textContent = `Clique no minerador para uma marretada extra! (+${formatMoney(simpleClickValue())} em ${def.name})`;
 }
 
 function renderMinesGrid() {
@@ -380,10 +431,357 @@ function renderPrestige() {
 function render() {
   renderHeader();
   renderMineSelector();
-  renderClickArea();
+  renderGearPanel();
   renderMinesGrid();
   renderMarket();
   renderPrestige();
+  rebuildHelpers();
+}
+
+/* ---------- Cena animada do minerador ---------- */
+
+const SWING_DURATION = 260; // ms, duração da animação de marretada
+const PLAYER_X = 560, PLAYER_Y = 244;
+const PLAYER_ROCK_X = 628, PLAYER_ROCK_Y = 234;
+const HELPER_Y = 270, HELPER_START_X = 60, HELPER_SPACING = 72, HELPER_ROCK_OFFSET = 34;
+
+let canvas = null;
+let ctx = null;
+let lastFrameTime = null;
+let particles = [];
+let floatingTexts = [];
+let helpers = [];
+let helpersOverflow = 0;
+
+const player = {
+  x: PLAYER_X, y: PLAYER_Y, phase: 0, swinging: false,
+  swingStart: 0, hitDone: false, nextSwingAt: 0, period: 900,
+  rockHits: 0, rockMaxHits: 4,
+};
+
+function rr(context, x, y, w, h, r) {
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.arcTo(x + w, y, x + w, y + h, r);
+  context.arcTo(x + w, y + h, x, y + h, r);
+  context.arcTo(x, y + h, x, y, r);
+  context.arcTo(x, y, x + w, y, r);
+  context.closePath();
+}
+
+function currentTheme() {
+  return MINE_THEME[state.selectedMine] || MINE_THEME.copper;
+}
+
+function rebuildHelpers() {
+  const m = state.mines[state.selectedMine];
+  const owned = m ? m.workers : 0;
+  const count = Math.min(owned, 6);
+  helpersOverflow = Math.max(0, owned - count);
+  if (helpers.length === count) return;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  helpers = [];
+  for (let i = 0; i < count; i++) {
+    helpers.push({
+      x: HELPER_START_X + i * HELPER_SPACING, y: HELPER_Y,
+      phase: 0, swinging: false, swingStart: 0, hitDone: false,
+      nextSwingAt: now + Math.random() * 1500,
+      period: 1100 + Math.random() * 700,
+      rockHits: 0, rockMaxHits: 3,
+    });
+  }
+}
+
+function spawnBreakParticles(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 40 + Math.random() * 90;
+    particles.push({
+      x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 60,
+      life: 0, maxLife: 0.5 + Math.random() * 0.4, color, size: 3 + Math.random() * 3,
+    });
+  }
+}
+
+function spawnFloatingText(x, y, text, color, big) {
+  floatingTexts.push({ x, y, vy: -28, life: 0, maxLife: big ? 1.3 : 1.0, text, color, big });
+}
+
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life += dt;
+    if (p.life >= p.maxLife) { particles.splice(i, 1); continue; }
+    p.vy += 220 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+}
+
+function updateFloatingTexts(dt) {
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const t = floatingTexts[i];
+    t.life += dt;
+    if (t.life >= t.maxLife) { floatingTexts.splice(i, 1); continue; }
+    t.y += t.vy * dt;
+  }
+}
+
+function onPlayerImpact(ch) {
+  const theme = currentTheme();
+  ch.rockHits++;
+  spawnBreakParticles(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme.rock, 5);
+  if (ch.rockHits >= ch.rockMaxHits) {
+    ch.rockHits = 0;
+    spawnBreakParticles(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme.rock, 16);
+    const periodSeconds = Math.max(ch.period / 1000, 0.3);
+    const est = totalIncomePerSecond() * rivalProductionBonus() * periodSeconds;
+    if (est > 0.005) {
+      spawnFloatingText(PLAYER_ROCK_X, PLAYER_ROCK_Y - 28, '+' + formatMoney(est), 'rgba(224,169,76,0.9)', false);
+    }
+  }
+}
+
+function onHelperImpact(ch) {
+  const theme = currentTheme();
+  ch.rockHits++;
+  spawnBreakParticles(ch.x + HELPER_ROCK_OFFSET, HELPER_Y, theme.rock, 3);
+  if (ch.rockHits >= ch.rockMaxHits) ch.rockHits = 0;
+}
+
+function updateCharacter(ch, now, onImpact) {
+  if (ch === player) {
+    ch.period = Math.max(280, 900 - state.clickLevel * 15);
+  }
+  if (ch.swinging) {
+    const t = (now - ch.swingStart) / SWING_DURATION;
+    ch.phase = Math.min(t, 1);
+    if (t >= 0.5 && !ch.hitDone) { ch.hitDone = true; onImpact(ch); }
+    if (t >= 1) { ch.swinging = false; ch.nextSwingAt = now + ch.period; }
+  } else {
+    if (!ch.nextSwingAt) ch.nextSwingAt = now + ch.period;
+    if (now >= ch.nextSwingAt) { ch.swinging = true; ch.swingStart = now; ch.hitDone = false; ch.phase = 0; }
+  }
+}
+
+function handleCanvasClick() {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  player.swinging = true;
+  player.swingStart = now;
+  player.hitDone = false;
+  player.phase = 0;
+  const gain = simpleClickValue();
+  addMoney(gain);
+  spawnFloatingText(PLAYER_ROCK_X, PLAYER_ROCK_Y - 26, formatMoney(gain), '#ffe27a', true);
+  render();
+}
+
+function drawBackground(w, h, theme) {
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, theme.top);
+  grad.addColorStop(1, theme.bottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  if (theme.sparkle) {
+    const now = performance.now();
+    for (let i = 0; i < 40; i++) {
+      const sx = (i * 53) % w;
+      const sy = (i * 97) % (h * 0.6);
+      const tw = 0.4 + 0.6 * Math.abs(Math.sin(now / 600 + i));
+      ctx.fillStyle = `rgba(255,255,255,${(0.5 * tw).toFixed(2)})`;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+  }
+
+  ctx.fillStyle = theme.rockDark;
+  ctx.fillRect(0, h - 40, w, 40);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(0, h - 40, w, 6);
+}
+
+function drawRock(x, y, theme, hits, maxHits, shakeAmt) {
+  const w = 60, h = 50;
+  ctx.save();
+  const jitter = shakeAmt ? (Math.random() - 0.5) * shakeAmt : 0;
+  ctx.translate(x + jitter, y);
+  ctx.fillStyle = theme.rockDark;
+  rr(ctx, -w / 2, -h / 2, w, h, 10);
+  ctx.fill();
+  ctx.fillStyle = theme.rock;
+  rr(ctx, -w / 2 + 3, -h / 2 + 3, w - 6, h - 6, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < hits; i++) {
+    const ang = (i / maxHits) * Math.PI * 2 + 0.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(ang) * w * 0.35, Math.sin(ang) * h * 0.35);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCharacter(ch, opts) {
+  ctx.save();
+  ctx.translate(ch.x, ch.y);
+  ctx.scale(opts.scale * opts.facing, opts.scale);
+
+  if (opts.prestigeGlow) {
+    ctx.save();
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = '#ffe27a';
+    ctx.beginPath();
+    ctx.arc(0, -30, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = '#33404a';
+  rr(ctx, -14, -6, 10, 20, 3); ctx.fill();
+  rr(ctx, 4, -6, 10, 20, 3); ctx.fill();
+
+  ctx.fillStyle = opts.outfitColor;
+  rr(ctx, -16, -46, 32, 42, 6); ctx.fill();
+  if (opts.prestigeTrim) {
+    ctx.strokeStyle = '#ffe27a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-16, -46, 32, 42);
+  }
+
+  ctx.fillStyle = '#e8b98a';
+  ctx.beginPath();
+  ctx.arc(0, -58, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#241a0c';
+  ctx.beginPath();
+  ctx.arc(5, -59, 1.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (opts.hasHelmet) {
+    ctx.fillStyle = '#d9c14a';
+    ctx.beginPath();
+    ctx.arc(0, -60, 14.5, Math.PI, 0);
+    ctx.fill();
+    ctx.fillRect(-14.5, -60, 29, 4);
+    ctx.fillStyle = '#fff6c9';
+    ctx.beginPath();
+    ctx.arc(11, -60, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#fff6c9';
+    ctx.beginPath();
+    ctx.moveTo(11, -60);
+    ctx.lineTo(52, -76);
+    ctx.lineTo(52, -44);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const ARM_REST_ANGLE = -2.8;   // picareta erguida, pronta para golpear
+  const ARM_STRIKE_ANGLE = -1.0; // picareta baixando em direção à rocha
+  const swingT = ch.swinging ? Math.sin(ch.phase * Math.PI) : 0;
+  const armAngle = ARM_REST_ANGLE + swingT * (ARM_STRIKE_ANGLE - ARM_REST_ANGLE);
+  ctx.save();
+  ctx.translate(10, -40);
+  ctx.rotate(armAngle);
+  ctx.fillStyle = '#e8b98a';
+  rr(ctx, -4, -4, 8, 26, 3); ctx.fill();
+  ctx.strokeStyle = opts.pickaxe.handle;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 20);
+  ctx.lineTo(0, 50);
+  ctx.stroke();
+  if (opts.pickaxe.head === 'rainbow') {
+    ctx.fillStyle = `hsl(${(performance.now() / 6) % 360}, 80%, 60%)`;
+  } else {
+    ctx.fillStyle = opts.pickaxe.head;
+  }
+  ctx.beginPath();
+  ctx.moveTo(-14, 48);
+  ctx.lineTo(14, 48);
+  ctx.lineTo(0, 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawScene() {
+  const w = canvas.width, h = canvas.height;
+  const theme = currentTheme();
+  drawBackground(w, h, theme);
+
+  const helperPickaxe = pickaxeTierFor(Math.max(0, state.clickLevel - 6));
+  helpers.forEach(hch => {
+    const shake = hch.swinging && hch.phase > 0.4 && hch.phase < 0.6 ? 3 : 0;
+    drawRock(hch.x + HELPER_ROCK_OFFSET, HELPER_Y, theme, hch.rockHits, hch.rockMaxHits, shake);
+    drawCharacter(hch, {
+      scale: 0.6, facing: 1, outfitColor: '#455057',
+      hasHelmet: false, prestigeGlow: false, prestigeTrim: false,
+      pickaxe: helperPickaxe,
+    });
+  });
+  if (helpersOverflow > 0) {
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(`+${helpersOverflow} mais`, 20, 24);
+  }
+
+  const shake = player.swinging && player.phase > 0.4 && player.phase < 0.6 ? 5 : 0;
+  drawRock(PLAYER_ROCK_X, PLAYER_ROCK_Y, theme, player.rockHits, player.rockMaxHits, shake);
+
+  const prestigeOn = state.prestigePoints > 0;
+  drawCharacter(player, {
+    scale: 1.15, facing: 1,
+    outfitColor: prestigeOn ? '#5a4a1f' : '#3a4a52',
+    hasHelmet: state.hasHelmet,
+    prestigeGlow: state.prestigePoints >= 10,
+    prestigeTrim: prestigeOn,
+    pickaxe: pickaxeTierFor(state.clickLevel),
+  });
+
+  particles.forEach(p => {
+    ctx.globalAlpha = Math.max(0, 1 - p.life / p.maxLife);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  });
+  ctx.globalAlpha = 1;
+
+  ctx.textAlign = 'center';
+  floatingTexts.forEach(t => {
+    ctx.globalAlpha = Math.max(0, 1 - t.life / t.maxLife);
+    ctx.font = (t.big ? 'bold 18px' : '13px') + ' sans-serif';
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, t.x, t.y);
+  });
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+}
+
+function animate(ts) {
+  if (lastFrameTime == null) lastFrameTime = ts;
+  const dt = Math.min((ts - lastFrameTime) / 1000, 0.05);
+  lastFrameTime = ts;
+
+  updateCharacter(player, ts, onPlayerImpact);
+  helpers.forEach(h => updateCharacter(h, ts, onHelperImpact));
+  updateParticles(dt);
+  updateFloatingTexts(dt);
+  drawScene();
+
+  requestAnimationFrame(animate);
+}
+
+function initCanvas() {
+  canvas = document.getElementById('mineCanvas');
+  ctx = canvas.getContext('2d');
+  requestAnimationFrame(animate);
 }
 
 /* ---------- Modais ---------- */
@@ -437,12 +835,9 @@ function bindStaticEvents() {
     });
   });
 
-  el('#digBtn').addEventListener('click', () => {
-    addMoney(simpleClickValue());
-    render();
-  });
-
+  el('#mineCanvas').addEventListener('click', handleCanvasClick);
   el('#buyClickUpgrade').addEventListener('click', buyClickUpgrade);
+  el('#buyHelmet').addEventListener('click', buyHelmet);
   el('#prestigeBtn').addEventListener('click', doPrestige);
   el('#resetBtn').addEventListener('click', hardReset);
   el('#offlineClose').addEventListener('click', () => el('#offlineModal').classList.add('hidden'));
@@ -453,6 +848,7 @@ function init() {
   recomputeMarketShare();
   bindStaticEvents();
   applyOfflineProgress();
+  initCanvas();
   render();
   setInterval(tick, TICK_MS);
   setInterval(saveState, 5000);

@@ -43,15 +43,29 @@
       <div id="mineSelector" class="mine-selector"></div>
     </div>
 
-    <div class="click-area">
-      <button id="digBtn" class="dig-btn">
-        <span class="dig-icon">⛏️</span>
-        <span>Minerar!</span>
-      </button>
-      <div class="click-info" id="clickInfo">+R$ 0 por clique</div>
-      <button id="buyClickUpgrade" class="upgrade-btn">Melhorar picareta (<span id="clickUpgradeCost">-</span>)</button>
+    <div class="scene-wrap">
+      <canvas id="mineCanvas" width="780" height="300"></canvas>
+      <div class="scene-hint" id="sceneHint">Clique no minerador para uma marretada extra!</div>
     </div>
 
+    <div class="gear-panel">
+      <div class="gear-item">
+        <div class="gear-info">
+          <span class="gear-title">⛏️ Picareta</span>
+          <span class="gear-sub" id="pickaxeLevelText">Nível 0 · Madeira</span>
+        </div>
+        <button id="buyClickUpgrade" class="upgrade-btn">Melhorar (<span id="clickUpgradeCost">-</span>)</button>
+      </div>
+      <div class="gear-item">
+        <div class="gear-info">
+          <span class="gear-title">⛑️ Capacete</span>
+          <span class="gear-sub" id="helmetStatusText">Não equipado</span>
+        </div>
+        <button id="buyHelmet" class="upgrade-btn">Comprar (<span id="helmetCost">-</span>)</button>
+      </div>
+    </div>
+
+    <h3 class="section-title">Equipe de mineração</h3>
     <div id="minesGrid" class="mines-grid"></div>
   </section>
 

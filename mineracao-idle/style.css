@@ -140,38 +140,65 @@ main {
   cursor: not-allowed;
 }
 
-.click-area {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 24px;
-  margin-bottom: 24px;
-  background: var(--panel);
+.scene-wrap {
+  margin-bottom: 14px;
   border: 1px solid var(--border);
   border-radius: 14px;
+  overflow: hidden;
+  background: #000;
 }
 
-.dig-btn {
-  font-size: 1.4rem;
-  padding: 18px 40px;
-  border-radius: 14px;
-  border: 2px solid var(--gold);
-  background: linear-gradient(180deg, #3a2a12, #241a0c);
-  color: var(--gold-bright);
+#mineCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 780 / 300;
   cursor: pointer;
-  font-weight: 800;
-  transition: transform 0.05s ease;
-  user-select: none;
 }
-.dig-btn:active { transform: scale(0.96); }
 
-.dig-icon { display: inline-block; margin-right: 8px; }
+.scene-hint {
+  text-align: center;
+  padding: 8px;
+  font-size: 0.82rem;
+  color: var(--text-dim);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
 
-.click-info { color: var(--text-dim); font-size: 0.9rem; }
+.gear-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.gear-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.gear-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gear-title { font-weight: 700; color: var(--gold-bright); font-size: 0.95rem; }
+.gear-sub { font-size: 0.78rem; color: var(--text-dim); }
+
+.section-title {
+  color: var(--gold-bright);
+  font-size: 1rem;
+  margin: 0 0 12px;
+}
 
 .upgrade-btn {
-  margin-top: 6px;
   background: var(--panel-2);
   border: 1px solid var(--border);
   color: var(--text);
@@ -179,6 +206,7 @@ main {
   border-radius: 8px;
   cursor: pointer;
   font-size: 0.85rem;
+  white-space: nowrap;
 }
 .upgrade-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .upgrade-btn:not(:disabled):hover { border-color: var(--gold); color: var(--gold-bright); }
